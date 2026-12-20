@@ -36,7 +36,7 @@
  * Search and on the cards.
  */
 
-import { classifyBone, findMuscleRecord, prettyName } from './anatomy.js?v=dcbf21499d1a';
+import { classifyBone, findMuscleRecord, prettyName } from './anatomy.js?v=3f024fb6fb3e';
 
 export const STUDY_KINDS = Object.freeze([
   { id: 'muscles', label: 'Muscles' },
@@ -671,6 +671,24 @@ const NAME_ALIASES = Object.freeze({
   'Articulating facets': ['Superior articular process', 'Superior articular facets'],
 });
 
+/**
+ * Terminologia Anatomica names for card labels that use an older or common
+ * name (team review 2026-11-28, trust; Jake: accept both, labels unchanged).
+ * Keyed by card:label, because the same label means different things on
+ * different cards (e.g. "Styloid process" on the radius vs the fibula).
+ */
+const KEY_ALIASES = Object.freeze({
+  'atlasaxis:Superior articular process (atlas)': ['Superior articular facet of atlas', 'Superior articular surface of atlas', 'Superior articular facet of lateral mass of atlas'],
+  'atlasaxis:Inferior articular process (atlas)': ['Inferior articular facet of atlas', 'Inferior articular surface of atlas', 'Inferior articular facet of lateral mass of atlas'],
+  'scapula:Acromion process': ['Acromion'],
+  'scapula:Glenoid fossa': ['Glenoid cavity'],
+  'fibula:Styloid process': ['Apex of head', 'Apex of head of fibula', 'Apex of fibular head'],
+  'tibia:Interosseous crest': ['Interosseous border', 'Interosseous margin'],
+  'fibula:Interosseous crest': ['Interosseous border', 'Interosseous margin'],
+  'tibia:Superior fibular articulation': ['Fibular articular facet', 'Fibular facet'],
+  'tibia:Inferior fibular articulation': ['Fibular notch'],
+});
+
 /** Extra accepted forms for a vertebra label, e.g. "T7 Vertebra" -> "7th thoracic". */
 function vertebraAliases(label) {
   const m = String(label).match(/^([CTL])(\d+) Vertebra$/);
@@ -685,7 +703,7 @@ function vertebraAliases(label) {
  * Returns { accepts: Map<item, Set<form>>, others: [{ label, forms }] }.
  */
 export function prepareNaming(items, pool = items) {
-  const formsOf = (item) => nameForms(item.label, [...(NAME_ALIASES[item.label] || []), ...vertebraAliases(item.label), item.alt].filter(Boolean),
+  const formsOf = (item) => nameForms(item.label, [...(NAME_ALIASES[item.label] || []), ...(KEY_ALIASES[item.key] || []), ...vertebraAliases(item.label), item.alt].filter(Boolean),
     { bracketAlone: Boolean(item.points) });
   // A shortened form shared by two structures names neither of them. Within
   // the round such a form is "vague" (asked to be more specific, not marked

@@ -7,9 +7,9 @@
  * correctness of the anatomy or the security posture.
  */
 
-import { byId, clear, el, fieldRow, replace } from './dom.js?v=dcbf21499d1a';
-import { ATTRIBUTION, CREDITS, DISCLAIMER, LAYERS, LIMITS, SUPPORT_EMAIL } from './config.js?v=dcbf21499d1a';
-import { parseLandmarkCard, prettyName } from './anatomy.js?v=dcbf21499d1a';
+import { byId, clear, el, fieldRow, replace } from './dom.js?v=3f024fb6fb3e';
+import { ATTRIBUTION, CREDITS, DISCLAIMER, LAYERS, LIMITS, SUPPORT_EMAIL } from './config.js?v=3f024fb6fb3e';
+import { parseLandmarkCard, prettyName } from './anatomy.js?v=3f024fb6fb3e';
 
 /* ---------------------------------------------------------------- status -- */
 
@@ -378,10 +378,10 @@ export function renderStudyPicker({ kinds, modes, groups, counts, best, kind, mo
   const NOTES = {
     'muscles:find': 'Pick a region, then click (or tap) the muscle each question names. Scapula movers are under Thorax. Eight deep throat and jaw muscles are not asked yet, because they cannot be seen from outside.',
     'bones:find': 'Wrist bones are under Hand; ankle bones are under Foot.',
-    'landmarks:find': 'The landmarks on each bone card, placed on the model. Tap a landmark\'s dot to answer, or tap the bone and the nearest landmark counts. For a whole bone, tap anywhere on it. Either side counts.',
+    'landmarks:find': 'The landmarks on each bone card, placed on the model. Most cards show dots: tap a dot, or tap the bone and the nearest landmark counts. Atlas and axis, clavicle, scapula, femur, patella, tibia and fibula use detailed bones with no dots: tap inside the landmark itself (a tap on bare bone gets one try again). For a whole bone, tap anywhere on it. Drag to turn the bone, pinch to zoom. Either side counts.',
     'muscles:name': 'A muscle lights up; type its name. Exact spelling scores 1, one or two letters off scores ½. Capitals, spaces and word order do not matter.',
     'bones:name': 'A bone lights up; type its name. Exact spelling scores 1, one or two letters off scores ½. "Rib 7" and "7th rib" both count.',
-    'landmarks:name': 'A dot marks a landmark, or a whole bone lights up; type its name. Exact spelling scores 1, one or two letters off scores ½. Foramina are asked in Name it only.',
+    'landmarks:name': 'A dot marks a landmark (on a detailed bone the landmark itself lights up), or a whole bone lights up; type its name. Exact spelling scores 1, one or two letters off scores ½. Foramina are asked in Name it only.',
   };
   const tabRow = (label, items, value, pick) => el('div', { className: 'study-tabs', attrs: { role: 'tablist', 'aria-label': label } },
     items.map((k) => el('button', {

@@ -6,12 +6,12 @@
  * this boundary is what lets every other module be tested in plain Node.
  */
 
-import * as THREE from '../vendor/three.module.js?v=dcbf21499d1a';
-import { GLTFLoader } from '../vendor/GLTFLoader.js?v=dcbf21499d1a';
-import { OrbitControls } from './controls.js?v=dcbf21499d1a';
-import { BONE_SURFACE_COLORS, COLORS, LAYERS, LIMITS, MODEL_FIT_UNITS, MUSCLE_SECTION_COLORS, PATHS, PEEL, RENDER } from './config.js?v=dcbf21499d1a';
-import { assertLooksLikeGLB, fetchLocal } from './security.js?v=dcbf21499d1a';
-import { attachmentWeight, axialParameter, axialTaper, boneSurfaceKey, classifyLayer, findMuscleRecord, hiddenByIsolation, isPeeled, recordAliases, resolvesToContent, scaleChannels, selectionGroup, varyLightness, viewOffsetFor, fitDistance } from './anatomy.js?v=dcbf21499d1a';
+import * as THREE from '../vendor/three.module.js?v=3f024fb6fb3e';
+import { GLTFLoader } from '../vendor/GLTFLoader.js?v=3f024fb6fb3e';
+import { OrbitControls } from './controls.js?v=3f024fb6fb3e';
+import { BONE_SURFACE_COLORS, COLORS, LAYERS, LIMITS, MODEL_FIT_UNITS, MUSCLE_SECTION_COLORS, PATHS, PEEL, RENDER } from './config.js?v=3f024fb6fb3e';
+import { assertLooksLikeGLB, fetchLocal, verifyIntegrity } from './security.js?v=3f024fb6fb3e';
+import { attachmentWeight, axialParameter, axialTaper, boneSurfaceKey, classifyLayer, findMuscleRecord, hiddenByIsolation, isPeeled, recordAliases, resolvesToContent, scaleChannels, selectionGroup, varyLightness, viewOffsetFor, fitDistance } from './anatomy.js?v=3f024fb6fb3e';
 
 const TAP_MOVE_TOLERANCE_PX = 8; // beyond this, the gesture was a drag, not a tap
 
@@ -742,20 +742,48 @@ export class Viewer {
    * the scene, in the main model's frame - and keep them hidden until
    * setDetail() asks for them. Returns { id: vertexCount } per mesh.
    */
-  async loadDetail(path) {
+  async loadDetail(path, sha256 = null) {
     const before = new Set(this.selectable);
-    await this.load(path, { reuseMain: true, forceLayer: 'skeleton', detail: true });
+    const buffer = await fetchLocal(path, { as: 'buffer', timeoutMs: LIMITS.fetchTimeoutMs });
+    assertLooksLikeGLB(buffer, LIMITS.modelBytes);
+    // The areas file records the hash of the build it was made for (team
+    // review 2026-11-28): refuse any other build before anything is added.
+    if (sha256) await verifyIntegrity(buffer, sha256, path);
+    const gltf = await this._loader.parseAsync(buffer, '');
+    this._integrate(gltf.scene, { reuseMain: true, forceLayer: 'skeleton', detail: true });
     // Box3.expandByObject() reads each mesh's matrixWorld without updating its
     // parents, so a file added since the last frame would be framed in raw
     // model units (found 2026-11-19: the first atlas/axis round opened zoomed
     // far out). Bring the new root's matrices up to date now.
     this.scene.updateMatrixWorld(true);
     const counts = {};
+    const added = [];
     for (const mesh of this.selectable) {
       if (before.has(mesh) || !mesh.userData.detail) continue;
+      added.push(mesh);
       counts[mesh.userData.structureId] = mesh.geometry.getAttribute('position').count;
     }
+    if (!this._detailByPath) this._detailByPath = new Map();
+    this._detailByPath.set(path, added);
     return counts;
+  }
+
+  /**
+   * Remove a detailed file's meshes again (its areas failed validation), so a
+   * rejected file never stays tappable or doubles up on a later load (team
+   * review 2026-11-28).
+   */
+  dropDetail(path) {
+    const meshes = this._detailByPath?.get(path) || [];
+    this._detailByPath?.delete(path);
+    if (!meshes.length) return;
+    const gone = new Set(meshes);
+    this.selectable = this.selectable.filter((m) => !gone.has(m));
+    for (const mesh of meshes) {
+      mesh.parent?.remove(mesh);
+      mesh.geometry?.dispose();
+      for (const m of [].concat(mesh.material || [])) m.dispose?.();
+    }
   }
 
   /** Is there a detailed copy of every one of these ids? */

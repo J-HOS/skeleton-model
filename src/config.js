@@ -352,7 +352,7 @@ export const ATTRIBUTION =
   '3D model: BodyParts3D © DBCLS (CC BY-SA 2.1 JP), mixed and modified by ' +
   'Z-anatomy.com (CC BY-SA 4.0); ear ossicles original to this project; ' +
   'detailed atlas, axis, clavicle and scapula by Dr. Petar Valchanov (CC BY 4.0); ' +
-  'detailed femur from the NIH 3D Print Exchange (public domain). See Credits.';
+  'detailed femur, patella, tibia and fibula from the NIH 3D Print Exchange (public domain). See Credits.';
 
 /**
  * Full credits and licences — the notice CC BY-SA requires. Decided

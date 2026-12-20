@@ -9,16 +9,16 @@
  * the loader.
  */
 
-import { COLORS, DETAIL_CARDS, LAYERS, PATHS } from './config.js?v=dcbf21499d1a';
-import { loadDataset, buildSearchIndex } from './dataset.js?v=dcbf21499d1a';
-import { classifyBone, deepestLayer, findMuscleRecord, nextPeelDepth, parseLayerMap, prettyName } from './anatomy.js?v=dcbf21499d1a';
-import { STUDY_KINDS, STUDY_MODES, answerLandmarkTap, answerName, answerTap, studyMuscleLabel, boneBaseName, buildStudyCatalog, currentItem, formatPoints, giveUp, itemForId, answerLandmarkPick, answerLandmarkRegion, itemsForMode, newRound, nextQuestion, parseLandmarkRegions, parseLandmarks, prepareNaming, regionsAtFace, regionsCover, studyGroups } from './study.js?v=dcbf21499d1a';
-import { fetchLocal, sanitizeQuery } from './security.js?v=dcbf21499d1a';
-import { getRecents, pushRecent, hasAcknowledgedDisclaimer, acknowledgeDisclaimer, clearAll, getBilateral, setBilateral, getStudyBest, recordStudyScore, studyKey } from './storage.js?v=dcbf21499d1a';
-import { Viewer } from './viewer.js?v=dcbf21499d1a';
-import { mountDevPanel } from './devpanel.js?v=dcbf21499d1a';
-import { byId } from './dom.js?v=dcbf21499d1a';
-import * as ui from './ui.js?v=dcbf21499d1a';
+import { COLORS, DETAIL_CARDS, LAYERS, PATHS } from './config.js?v=3f024fb6fb3e';
+import { loadDataset, buildSearchIndex } from './dataset.js?v=3f024fb6fb3e';
+import { classifyBone, deepestLayer, findMuscleRecord, nextPeelDepth, parseLayerMap, prettyName } from './anatomy.js?v=3f024fb6fb3e';
+import { STUDY_KINDS, STUDY_MODES, answerLandmarkTap, answerName, answerTap, studyMuscleLabel, boneBaseName, buildStudyCatalog, currentItem, formatPoints, giveUp, itemForId, answerLandmarkPick, answerLandmarkRegion, itemsForMode, newRound, nextQuestion, parseLandmarkRegions, parseLandmarks, prepareNaming, regionsAtFace, regionsCover, studyGroups } from './study.js?v=3f024fb6fb3e';
+import { fetchLocal, sanitizeQuery } from './security.js?v=3f024fb6fb3e';
+import { getRecents, pushRecent, hasAcknowledgedDisclaimer, acknowledgeDisclaimer, clearAll, getBilateral, setBilateral, getStudyBest, recordStudyScore, studyKey } from './storage.js?v=3f024fb6fb3e';
+import { Viewer } from './viewer.js?v=3f024fb6fb3e';
+import { mountDevPanel } from './devpanel.js?v=3f024fb6fb3e';
+import { byId } from './dom.js?v=3f024fb6fb3e';
+import * as ui from './ui.js?v=3f024fb6fb3e';
 
 const state = {
   data: null,
@@ -423,6 +423,7 @@ function watchKeyboard() {
 
 /** Home (2026-11-14, Jake): the plain model, from wherever the user is. */
 function goHome() {
+  cancelPendingStart();
   const home = () => {
     ui.closeStudyPicker();
     ui.closeSearch();
@@ -479,15 +480,37 @@ function ensureDetail(card) {
       const raw = await state.regionsRaw;
       const path = DETAIL_CARDS.get(card);
       if (!raw?.metadata?.models?.[path]?.cards?.includes(card)) throw new Error(`landmark_regions.json has no areas for ${card}`);
-      const counts = await state.viewer.loadDetail(path);
+      // The areas file names the hash of the file it was made for; check it
+      // here too, so areas are never painted on a different build of the bone
+      // (team review 2026-11-28, web P1).
+      const counts = await state.viewer.loadDetail(path, raw.metadata.models[path].sha256);
       const regions = parseLandmarkRegions(raw, state.landmarkCatalog || {}, counts, [card]);
-      if (!regions) throw new Error(`landmark_regions.json failed validation for ${card}`);
+      if (!regions) {
+        state.viewer.dropDetail(path);
+        throw new Error(`landmark_regions.json failed validation for ${card}`);
+      }
       state.regions = new Map([...(state.regions || []), ...regions]);
+      return true;
     })().catch((error) => {
       console.info('Detailed bones unavailable:', error.message);
+      // Try again next time instead of keeping the failure for the whole
+      // session (team review 2026-11-28): forget this attempt, and the areas
+      // file too if that was what failed.
+      state.detailLoads.delete(card);
+      Promise.resolve(state.regionsRaw).catch(() => { state.regionsRaw = null; });
+      return false;
     }));
   }
   return state.detailLoads.get(card);
+}
+
+/**
+ * A detailed card loads before its round starts; anything the user does in
+ * the meantime (Home, End, another round, the Study list) cancels that start
+ * (team review 2026-11-28: a late load pulled people back into the round).
+ */
+function cancelPendingStart() {
+  state.studyStartToken = (state.studyStartToken || 0) + 1;
 }
 
 const AREA_COLORS = Object.freeze({ target: COLORS.selected, tap: 0xf97316 });
@@ -543,6 +566,7 @@ function openStudy() {
 }
 
 function openStudyNow() {
+  cancelPendingStart();
   endStudy();
   ui.closeSearch();
   closeInfoPanel();
@@ -569,12 +593,17 @@ function setXrayState(on) {
 function startStudy(kind, region, mode = 'find') {
   // A card with detailed bones waits for them the first time (a second or so).
   if (kind === 'landmarks' && DETAIL_CARDS.has(region) && !state.detailDone?.has(region)) {
-    const token = (state.studyStartToken = (state.studyStartToken || 0) + 1);
+    cancelPendingStart();
+    const token = state.studyStartToken;
     ui.flashHint('Loading the detailed bone…');
-    ensureDetail(region).finally(() => {
-      if (!state.detailDone) state.detailDone = new Set();
-      state.detailDone.add(region);
-      if (state.studyStartToken === token) startStudyNow(kind, region, mode);
+    ensureDetail(region).then((ok) => {
+      if (state.studyStartToken !== token) return;
+      if (ok) {
+        if (!state.detailDone) state.detailDone = new Set();
+        state.detailDone.add(region);
+      }
+      startStudyNow(kind, region, mode);
+      if (!ok) ui.flashHint('Detailed bone unavailable - showing the standard bone with dots.');
     });
     return;
   }
@@ -582,6 +611,7 @@ function startStudy(kind, region, mode = 'find') {
 }
 
 function startStudyNow(kind, region, mode = 'find') {
+  cancelPendingStart();
   const catalog = studyCatalog();
   const items = itemsForMode(catalog?.[kind]?.[region] || [], mode);
   if (!items.length) return;
@@ -802,6 +832,14 @@ function landmarkTap(id, point, normal, face = null) {
 function landmarkAreaTap(id, point, face) {
   const study = state.study;
   const keys = regionsAtFace(state.regions, study.items.map((i) => i.key), id, face);
+  // A tap on bare bone (no landmark area there) does not use up the question
+  // the first time: the same words wherever it lands and nothing lit, so it
+  // gives no hint (Jake 2026-11-28, team review D1). The second one counts.
+  if (!keys.length && !study.round.answered && study.round.retried !== study.round.index) {
+    study.round.retried = study.round.index;
+    drawStudy({ text: 'Not on a landmark - try again.', good: false });
+    return;
+  }
   const result = answerLandmarkRegion(study.round, keys);
   if (!result) return;
   const wrongArea = !result.correct && result.nearest;
@@ -810,8 +848,8 @@ function landmarkAreaTap(id, point, face) {
   drawStudy(result.correct
     ? { text: `Correct - ${result.item.label}.`, good: true }
     : { text: (wrongArea
-        ? `Not quite - you tapped the ${result.nearest.label} (orange). The ${result.item.label} is lit blue.`
-        : `Not quite - that spot (orange) is not one of this card's landmarks. The ${result.item.label} is lit blue.`)
+        ? `Not quite - you tapped the ${result.nearest.label} (orange). The ${result.item.label} is now lit.`
+        : `Not quite - that spot (orange) is not one of this card's landmarks. The ${result.item.label} is now lit.`)
         + ' Drag to turn the bone if you cannot see it.',
       good: false });
 }
@@ -849,7 +887,7 @@ function studyGiveUp() {
   }
   if (study.kind === 'landmarks' && study.detail && state.regions.get(result.item.key)) {
     paintAreas([[result.item, 'target']]);
-    drawStudy({ text: `The ${result.item.label} is lit blue. Drag to turn the bone if you cannot see it.`, good: false });
+    drawStudy({ text: `The ${result.item.label} is now lit. Drag to turn the bone if you cannot see it.`, good: false });
     return;
   }
   if (study.kind === 'landmarks') {
@@ -918,6 +956,7 @@ function leaveStudyThen(action) {
 
 /** Leave study and put the model back the way the user had it. */
 function endStudy() {
+  cancelPendingStart();
   const study = state.study;
   if (!study) return;
   state.study = null;
