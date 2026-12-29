@@ -9,16 +9,16 @@
  * the loader.
  */
 
-import { COLORS, DETAIL_CARDS, LAYERS, PATHS } from './config.js?v=3f024fb6fb3e';
-import { loadDataset, buildSearchIndex } from './dataset.js?v=3f024fb6fb3e';
-import { classifyBone, deepestLayer, findMuscleRecord, nextPeelDepth, parseLayerMap, prettyName } from './anatomy.js?v=3f024fb6fb3e';
-import { STUDY_KINDS, STUDY_MODES, answerLandmarkTap, answerName, answerTap, studyMuscleLabel, boneBaseName, buildStudyCatalog, currentItem, formatPoints, giveUp, itemForId, answerLandmarkPick, answerLandmarkRegion, itemsForMode, newRound, nextQuestion, parseLandmarkRegions, parseLandmarks, prepareNaming, regionsAtFace, regionsCover, studyGroups } from './study.js?v=3f024fb6fb3e';
-import { fetchLocal, sanitizeQuery } from './security.js?v=3f024fb6fb3e';
-import { getRecents, pushRecent, hasAcknowledgedDisclaimer, acknowledgeDisclaimer, clearAll, getBilateral, setBilateral, getStudyBest, recordStudyScore, studyKey } from './storage.js?v=3f024fb6fb3e';
-import { Viewer } from './viewer.js?v=3f024fb6fb3e';
-import { mountDevPanel } from './devpanel.js?v=3f024fb6fb3e';
-import { byId } from './dom.js?v=3f024fb6fb3e';
-import * as ui from './ui.js?v=3f024fb6fb3e';
+import { COLORS, DETAIL_CARDS, LAYERS, PATHS } from './config.js?v=127b24e4b2c7';
+import { loadDataset, buildSearchIndex } from './dataset.js?v=127b24e4b2c7';
+import { classifyBone, deepestLayer, findMuscleRecord, nextPeelDepth, parseLayerMap, prettyName } from './anatomy.js?v=127b24e4b2c7';
+import { STUDY_KINDS, STUDY_MODES, answerLandmarkTap, answerName, answerTap, studyMuscleLabel, boneBaseName, buildStudyCatalog, currentItem, formatPoints, giveUp, itemForId, answerLandmarkPick, answerLandmarkRegion, itemsForMode, newRound, nextQuestion, parseLandmarkRegions, parseLandmarks, prepareNaming, regionsAtFace, regionsCover, studyGroups } from './study.js?v=127b24e4b2c7';
+import { fetchLocal, sanitizeQuery } from './security.js?v=127b24e4b2c7';
+import { getRecents, pushRecent, hasAcknowledgedDisclaimer, acknowledgeDisclaimer, clearAll, getBilateral, setBilateral, getStudyBest, recordStudyScore, studyKey } from './storage.js?v=127b24e4b2c7';
+import { Viewer } from './viewer.js?v=127b24e4b2c7';
+import { mountDevPanel } from './devpanel.js?v=127b24e4b2c7';
+import { byId } from './dom.js?v=127b24e4b2c7';
+import * as ui from './ui.js?v=127b24e4b2c7';
 
 const state = {
   data: null,
@@ -513,13 +513,12 @@ function cancelPendingStart() {
   state.studyStartToken = (state.studyStartToken || 0) + 1;
 }
 
-const AREA_COLORS = Object.freeze({ target: COLORS.selected, tap: 0xf97316 });
 /** Light landmark areas on the detailed bone: [[item, 'target' | 'tap'], ...]. */
 function paintAreas(list = []) {
   const areas = [];
   for (const [item, kind] of list) {
     const r = item && state.regions?.get(item.key);
-    if (r) areas.push({ id: r.mesh, vertices: r.vertices, hex: AREA_COLORS[kind] });
+    if (r) for (const p of r.parts) areas.push({ id: p.mesh, vertices: p.vertices, all: p.all, kind });
   }
   state.viewer.paintRegions(areas);
 }
@@ -560,6 +559,10 @@ function bestText(kind, group, mode) {
   if (!b) return null;
   return mode === 'name' ? `${formatPoints(b.best / 2)}/${b.total / 2}` : `${b.best}/${b.total}`;
 }
+
+// Touch screens pinch, mice and trackpads scroll (team review 2026-12-17, PROD-3 / A11Y-7: the Store
+// app runs on Windows desktops, where "pinch" was the wrong instruction).
+function coarsePointer() { return !!window.matchMedia?.('(pointer: coarse)').matches; }
 
 function openStudy() {
   leaveStudyThen(openStudyNow);
@@ -695,7 +698,8 @@ function showNameQuestion() {
       paintAreas([[item, 'target']]);
       viewer.orbitAround(area.centre);
       viewer.lookFromModel(area.view);
-      viewer.zoomToArea(area.mesh, area.vertices);
+      const fit = viewer.zoomToArea(area.parts);
+      if (fit?.cropped) ui.flashHint(`Zoomed in on the area - ${coarsePointer() ? 'pinch out' : 'scroll out'} to see the whole bone.`, 6000);
     } else if (item.whole) {
       viewer.selectIds(item.ids);
       viewer.setMarkers(softMarkers());
@@ -739,7 +743,7 @@ function drawStudy(feedback = null, typed = '') {
   let how = '';
   if (!naming && study.kind === 'landmarks') {
     if (item.whole) how = ' (tap the bone)';
-    else if (round.index === 0) how = study.detail ? ' (tap it on the bone)' : ' (tap its dot)';
+    else if (round.index === 0) how = study.detail ? ` (tap it on the bone - drag to turn, ${coarsePointer() ? 'pinch' : 'scroll'} to zoom)` : ' (tap its dot)';
   }
   ui.renderStudyBar({
     title: `${modeLabel(study.mode)} · ${kindLabel(study.kind)} · ${shownGroupLabel(study)}`,
@@ -750,7 +754,11 @@ function drawStudy(feedback = null, typed = '') {
     answer: naming && !round.answered ? { onSubmit: studySubmitName, value: typed } : null,
     // After a typed answer is checked, focus moves to Next, so Enter goes on
     // and a keyboard user is not dropped on the page (team review 2026-11-12, B7).
-    focusPrimary: naming && round.answered,
+    focusPrimary: round.answered && (naming || !!document.activeElement?.closest?.('#studyBar')),
+    // A wrong area or a misplaced landmark is reported straight from the round,
+    // once the answer is shown (team review 2026-11-28, B13).
+    report: study.kind === 'landmarks' && round.answered
+      ? { title: `${groupLabel(study.kind, study.region)} / ${item.label}`, prefix: 'Landmark area' } : null,
   });
 }
 
@@ -768,7 +776,7 @@ function studyTap(id, info = {}) {
   const study = state.study;
   if (!study || study.round.answered) return;
   if (study.mode === 'name') { ui.flashHint('Type the name in the box below.'); return; }
-  if (study.kind === 'landmarks') { landmarkTap(id, info.point, info.normal, info.face); return; }
+  if (study.kind === 'landmarks') { landmarkTap(id, info.point, info.normal, info.face, info.bary); return; }
   // In a muscle round the bones are there for orientation; a bone tap is not
   // an answer.
   if (study.kind === 'muscles' && classifyBone(id)) {
@@ -792,23 +800,25 @@ function landmarkPick(key) {
   const markers = [...softMarkers(result.item), { point: shownPoint(result.item), kind: 'target' }];
   if (!result.correct) markers.push({ point: shownPoint(result.nearest), kind: 'tap' });
   state.viewer.setMarkers(markers);
+  if (!result.correct) turnToAnswer(result.item);
   drawStudy(result.correct
     ? { text: `Correct - ${result.item.label}.`, good: true }
     : { text: `Not quite - that dot (orange) is the ${result.nearest.label}. The ${result.item.label} is the blue dot.`, good: false });
 }
 
-function landmarkTap(id, point, normal, face = null) {
+function landmarkTap(id, point, normal, face = null, bary = null) {
   const study = state.study;
   if (!study.allIds.includes(id)) {
     ui.flashHint(`Tap on the ${groupLabel('landmarks', study.region).toLowerCase()}.`);
     return;
   }
-  if (study.detail && face) { landmarkAreaTap(id, point, face); return; }
+  if (study.detail && face) { landmarkAreaTap(id, point, face, bary); return; }
   const result = answerLandmarkTap(study.round, id, point, normal);
   if (!result) return;
   if (result.item.whole) {
     state.viewer.selectIds(result.item.ids);
     state.viewer.setMarkers([...softMarkers(), ...(result.correct ? [] : [{ point, kind: 'tap' }])]);
+    if (!result.correct) turnToAnswer(result.item);
     drawStudy(result.correct
       ? { text: `Correct - ${result.item.label}.`, good: true }
       : { text: `Not quite - that was ${result.nearest ? `the ${result.nearest.label}` : nameForId(id)}. The ${result.item.label} ${result.item.ids.length > 2 ? 'are' : 'is'} now lit.`, good: false });
@@ -816,10 +826,11 @@ function landmarkTap(id, point, normal, face = null) {
   }
   const target = result.item.points[id] || shownPoint(result.item);
   state.viewer.setMarkers([...softMarkers(result.item), { point: target, kind: 'target' }, ...(result.correct ? [] : [{ point, kind: 'tap' }])]);
-  // A landmark facing away from the tapped surface is on the other side of the bone.
+  // The camera turns to the answer (PROD-1); say so when it was on the other side.
   const tn = result.item.normals?.[id];
   const behind = !result.correct && tn && normal && tn[0] * normal[0] + tn[1] * normal[1] + tn[2] * normal[2] < 0;
-  const turn = behind ? ' It is on the other side of the bone - drag to turn it.' : '';
+  const turn = behind ? ' It was on the other side of the bone - turned to show it.' : '';
+  if (!result.correct) turnToAnswer(result.item, target, tn);
   drawStudy(result.correct
     ? { text: `Correct - ${result.item.label}.`, good: true }
     : { text: (result.nearest
@@ -829,9 +840,9 @@ function landmarkTap(id, point, normal, face = null) {
 }
 
 /** Find it on a detailed bone: the tap counts for the landmark area under it (2026-11-19). */
-function landmarkAreaTap(id, point, face) {
+function landmarkAreaTap(id, point, face, bary = null) {
   const study = state.study;
-  const keys = regionsAtFace(state.regions, study.items.map((i) => i.key), id, face);
+  const keys = regionsAtFace(state.regions, study.items.map((i) => i.key), id, face, bary);
   // A tap on bare bone (no landmark area there) does not use up the question
   // the first time: the same words wherever it lands and nothing lit, so it
   // gives no hint (Jake 2026-11-28, team review D1). The second one counts.
@@ -845,13 +856,44 @@ function landmarkAreaTap(id, point, face) {
   const wrongArea = !result.correct && result.nearest;
   paintAreas([...(wrongArea ? [[result.nearest, 'tap']] : []), [result.item, 'target']]);
   state.viewer.setMarkers(!result.correct && !result.nearest ? [{ point, kind: 'tap' }] : []);
+  if (!result.correct) turnToAnswer(result.item);
   drawStudy(result.correct
     ? { text: `Correct - ${result.item.label}.`, good: true }
     : { text: (wrongArea
         ? `Not quite - you tapped the ${result.nearest.label} (orange). The ${result.item.label} is now lit.`
         : `Not quite - that spot (orange) is not one of this card's landmarks. The ${result.item.label} is now lit.`)
-        + ' Drag to turn the bone if you cannot see it.',
+,
       good: false });
+}
+
+/**
+ * After a wrong tap or Show me in Find it, turn the camera to the answer with
+ * the same framing Name it uses, so an answer on the far side of the bone is in
+ * view (PROD-1, team review 2026-12-17 - seen live on the femur's quadrate
+ * tubercle). The next question starts back at the view the user was on.
+ */
+function turnToAnswer(item, point = null, normal = null) {
+  const study = state.study;
+  const viewer = state.viewer;
+  const area = study.detail && state.regions.get(item.key);
+  // A blue dot already in view stays put: no need to move the bone under the user.
+  if (!area && !item.whole && viewer.targetInView()) return;
+  // Remember the view the user was on, to go back to it for the next question.
+  if (!study.round.turned) study.round.turnedFrom = viewer.saveView();
+  if (area) {
+    viewer.orbitAround(area.centre);
+    viewer.lookFromModel(area.view);
+    viewer.zoomToArea(area.parts);
+  } else if (item.whole) {
+    viewer.frameIds(oneSide(item.ids));
+  } else {
+    const at = point || shownPoint(item);
+    if (!at) return;
+    viewer.orbitAround(at);
+    const n = normal || item.normals?.[shownId(item)];
+    if (n) viewer.lookFromModel(n);
+  }
+  study.round.turned = true;
 }
 
 function studySubmitName(raw) {
@@ -880,18 +922,21 @@ function studyGiveUp() {
   const result = giveUp(study.round);
   if (!result) return;
   if (study.mode === 'name') { drawStudy({ text: `This is the ${result.item.label}.`, good: false }); return; }
-  if (study.kind === 'landmarks' && result.item.whole) {
-    state.viewer.selectIds(result.item.ids);
-    drawStudy({ text: `The ${result.item.label} ${result.item.ids.length > 2 ? 'are' : 'is'} now lit.`, good: false });
-    return;
-  }
   if (study.kind === 'landmarks' && study.detail && state.regions.get(result.item.key)) {
     paintAreas([[result.item, 'target']]);
-    drawStudy({ text: `The ${result.item.label} is now lit. Drag to turn the bone if you cannot see it.`, good: false });
+    turnToAnswer(result.item);
+    drawStudy({ text: `The ${result.item.label} is now lit.`, good: false });
+    return;
+  }
+  if (study.kind === 'landmarks' && result.item.whole) {
+    state.viewer.selectIds(result.item.ids);
+    turnToAnswer(result.item);
+    drawStudy({ text: `The ${result.item.label} ${result.item.ids.length > 2 ? 'are' : 'is'} now lit.`, good: false });
     return;
   }
   if (study.kind === 'landmarks') {
     state.viewer.setMarkers([...softMarkers(result.item), { point: shownPoint(result.item), kind: 'target' }]);
+    turnToAnswer(result.item);
     drawStudy({ text: `The ${result.item.label} is the blue dot.`, good: false });
     return;
   }
@@ -904,7 +949,11 @@ function studyNext() {
   state.viewer.selectIds([]);
   state.viewer.setMarkers([]);
   if (study.detail) state.viewer.paintRegions([]);
+  const from = study.round.turned ? study.round.turnedFrom : null;
+  study.round.turned = false;
+  study.round.turnedFrom = null;
   if (nextQuestion(study.round)) {
+    if (from) state.viewer.restoreView(from);
     drawStudy();
     if (study.mode === 'name') showNameQuestion();
     else state.viewer.setMarkers(softMarkers());
@@ -1073,7 +1122,7 @@ function wireInterface() {
     if (event.key === 'Escape') {
       if (isMenuOpen()) { setMenu(false); byId('menuBtn').focus(); return; }
       if (ui.closeCredits()) return;
-      if (ui.closeStudyPicker()) return;
+      if (ui.closeStudyPicker()) { byId('menuBtn').focus(); return; }
       if (ui.closeLeaveDialog()) return; // Escape on the pop-up = keep going
       if (state.study) { leaveStudyThen(endStudy); return; }
       if (ui.isSearchOpen()) ui.closeSearch();

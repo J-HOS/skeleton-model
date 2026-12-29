@@ -833,6 +833,41 @@ export function fitDistance(size, fovDeg, width, height, inset = {}) {
   return (r / Math.sin(Math.min(halfV, halfH))) * 1.1;
 }
 
+/**
+ * Name it on a detailed bone (team review 2026-11-28, B11): one framing rule
+ * for every bone. The camera orbits the asked area's centre `target`; the
+ * view should hold the area plus the nearer end of the bone (so it can be
+ * told where on the bone it is) - r_end - but never so far out that the area
+ * is under `minPx` CSS px across - r_px - and never further than the
+ * whole-bone view. Boxes are { min: [x,y,z], max: [x,y,z] } in world units.
+ * Returns { radius, cropped }: cropped = the area-plus-end view did not fit,
+ * so the user is told they can pinch out to see the whole bone.
+ */
+export function areaFrameRadius({ area, bone, target, fovDeg, width, height, inset = {}, minRadius = 0, homeRadius = Infinity, minPx = 24 }) {
+  const ok = (b) => b && [0, 1, 2].every((i) => Number.isFinite(b.min[i]) && Number.isFinite(b.max[i]));
+  if (!ok(area) || !ok(bone) || !Array.isArray(target) || !(width > 0) || !(height > 0)) return { radius: homeRadius, cropped: false };
+  // The bone's long axis is its largest extent; its two ends lie on it.
+  const ext = [0, 1, 2].map((i) => bone.max[i] - bone.min[i]);
+  const axis = ext.indexOf(Math.max(...ext));
+  const mid = [0, 1, 2].map((i) => (bone.min[i] + bone.max[i]) / 2);
+  const ends = [bone.min[axis], bone.max[axis]].map((v) => mid.map((m, i) => (i === axis ? v : m)));
+  const dist = (p) => Math.hypot(p[0] - target[0], p[1] - target[1], p[2] - target[2]);
+  const end = dist(ends[0]) <= dist(ends[1]) ? ends[0] : ends[1];
+  // A box around the target (the orbit centre) that holds the area and that end.
+  const size = {};
+  ['x', 'y', 'z'].forEach((k, i) => {
+    const reach = Math.max(Math.abs(area.max[i] - target[i]), Math.abs(area.min[i] - target[i]), Math.abs(end[i] - target[i]));
+    size[k] = 2 * reach;
+  });
+  const rEnd = fitDistance(size, fovDeg, width, height, inset);
+  const visH = Math.max(height - Math.min(Math.max(Number(inset.bottom) || 0, 0), height * 0.9), 1);
+  const areaExt = Math.max(...[0, 1, 2].map((i) => area.max[i] - area.min[i]));
+  const tanV = Math.tan((fovDeg * Math.PI) / 360);
+  const rPx = areaExt > 0 ? (areaExt * visH) / (2 * tanV * minPx) : Infinity;
+  const radius = Math.max(minRadius, Math.min(rEnd, rPx, homeRadius));
+  return { radius, cropped: rPx < rEnd && rPx < homeRadius };
+}
+
 /** Next depth for the cycling control: off -> 2 -> 3 ... -> deepest -> off. */
 export function nextPeelDepth(current, deepest) {
   if (deepest < 2) return 0;

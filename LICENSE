@@ -28,19 +28,21 @@ Third-party components (NOT covered by the notice above):
   * data/landmarks.json - the 3D positions of the bony landmarks used in
     Study, taken from Z-Anatomy's landmark labels; CC BY-SA 4.0 (see
     LICENSES.md section 1.5).
-  * models/detail_*.glb (one per card) and data/landmark_regions.json - the
-    detailed bones used in landmark Study rounds, CT scans by Dr. Petar
-    Valchanov (Sketchfab), each licensed CC BY 4.0 and placed and reduced
-    for this app: atlas and axis from "Atlas and Axis" (LICENSES.md 1.6),
-    right clavicle and scapula from "Shoulders" (LICENSES.md 1.7). Right femur:
-    "Human femur" by SquareL, NIH 3D Print Exchange 3DPX-000168, a CT scan in
-    the public domain (CC0 1.0), mirrored and reduced (LICENSES.md 1.8). Right
-    patella: "Human patella" by SquareL, NIH 3D Print Exchange 3DPX-000170, a
-    CT scan in the public domain (CC0 1.0), mirrored and lightly smoothed
-    (LICENSES.md 1.9). Right tibia and fibula: "Human tibia and fibula" by
-    SquareL, NIH 3D Print Exchange 3DPX-000169, a CT scan in the public domain
-    (CC0 1.0), separated into two bones, mirrored, lightly smoothed and reduced
-    (LICENSES.md 1.10). The landmark areas drawn on them are part of the same
-    adaptations.
+  * models/detail_*.glb (one per card) - the detailed bones used in landmark
+    Study rounds. Every one is a CT scan published by someone else, placed
+    and changed for this app as listed. Two sources, two licenses:
+      - Dr. Petar Valchanov (Sketchfab), CC BY 4.0
+        (creativecommons.org/licenses/by/4.0/): atlas and axis from "Atlas
+        and Axis" (LICENSES.md 1.6); right clavicle and scapula from
+        "Shoulders" (LICENSES.md 1.7). Scaled, placed and reduced.
+      - SquareL (NIH 3D Print Exchange), public domain (CC0 1.0): right femur
+        from "Human femur", entry 3DPX-000168, mirrored and reduced
+        (LICENSES.md 1.8); right patella from "Human patella", entry
+        3DPX-000170, mirrored and lightly smoothed (LICENSES.md 1.9); right
+        tibia and fibula from "Human tibia and fibula", entry 3DPX-000169,
+        separated into two bones, mirrored, lightly smoothed and reduced
+        (LICENSES.md 1.10).
+  * data/landmark_regions.json - the landmark areas drawn on those bones; part
+    of the same adaptations.
   * vendor/ - three.js 0.160.1, Copyright 2010-2023 Three.js Authors, MIT
     License.

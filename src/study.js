@@ -36,7 +36,7 @@
  * Search and on the cards.
  */
 
-import { classifyBone, findMuscleRecord, prettyName } from './anatomy.js?v=3f024fb6fb3e';
+import { classifyBone, findMuscleRecord, prettyName } from './anatomy.js?v=127b24e4b2c7';
 
 export const STUDY_KINDS = Object.freeze([
   { id: 'muscles', label: 'Muscles' },
@@ -483,7 +483,8 @@ export function answerLandmarkPick(round, key) {
 
 /**
  * Validate landmark_regions.json against the landmark catalog. Returns
- * Map key -> { key, mesh, vertices: Uint32Array, centre, view, space } or null
+ * Map key -> { key, parts: [{ mesh, vertices: Uint32Array, all }], mesh, vertices,
+ * size, centre, view, space } or null
  * if anything is malformed. `vertexCounts` ({ meshId: count }), when given,
  * must match the file's own record of the detailed meshes, so a region file
  * written for another build of the .glb is refused rather than painting the
@@ -498,8 +499,12 @@ export function parseLandmarkRegions(raw, catalog, vertexCounts = null, cards = 
   const wanted = cards ? new Set(cards) : null;
   const list = wanted ? raw.regions.filter((r) => r && wanted.has(r.card)) : raw.regions;
   if (wanted && !list.length) return null;
+  // An area is one surface patch ({ mesh, vertices }) or, for a whole bone or
+  // a row of bones (the hand and foot cards: "Lunate", "Proximal phalanges"),
+  // several ({ parts: [{ mesh, vertices }] }) - team review 2026-11-28, B6.
+  const partsOf = (r) => (r && Array.isArray(r.parts) ? r.parts : r ? [{ mesh: r.mesh, vertices: r.vertices, ...(r.all != null ? { all: r.all } : {}) }] : []);
   if (vertexCounts) {
-    const used = wanted ? new Set(list.map((r) => r.mesh)) : new Set(Object.keys(meshes));
+    const used = wanted ? new Set(list.flatMap((r) => partsOf(r).map((p) => p && p.mesh))) : new Set(Object.keys(meshes));
     for (const id of used) {
       const info = meshes[id];
       if (!info || vertexCounts[id] !== info.vertices) return null;
@@ -514,37 +519,68 @@ export function parseLandmarkRegions(raw, catalog, vertexCounts = null, cards = 
     const key = `${r.card}:${r.label}`;
     const item = known.get(key);
     if (!item || out.has(key)) return null;
-    const count = meshes[r.mesh] && meshes[r.mesh].vertices;
-    if (!Number.isInteger(count) || !item.ids.includes(r.mesh)) return null;
-    if (!Array.isArray(r.vertices) || !r.vertices.length) return null;
-    if (!r.vertices.every((v) => Number.isInteger(v) && v >= 0 && v < count)) return null;
+    if (r.parts != null && (r.mesh != null || r.vertices != null || r.all != null)) return null;
+    const raws = partsOf(r);
+    if (!raws.length || raws.length > 64) return null;
+    const parts = [];
+    for (const p of raws) {
+      if (!p || typeof p !== 'object') return null;
+      const count = meshes[p.mesh] && meshes[p.mesh].vertices;
+      if (!Number.isInteger(count) || !item.ids.includes(p.mesh)) return null;
+      if (parts.some((q) => q.mesh === p.mesh)) return null;
+      // { mesh, all: true } is the whole bone, without listing every vertex
+      // (team review 2026-12-17, B2-5: the hand's 27 bones would bloat the file).
+      if (p.all != null) {
+        if (p.all !== true || p.vertices != null) return null;
+        parts.push({ mesh: p.mesh, vertices: Uint32Array.from({ length: count }, (_, i) => i), all: true });
+        continue;
+      }
+      if (!Array.isArray(p.vertices) || !p.vertices.length) return null;
+      if (!p.vertices.every((v) => Number.isInteger(v) && v >= 0 && v < count)) return null;
+      parts.push({ mesh: p.mesh, vertices: Uint32Array.from(p.vertices).sort(), all: false });
+    }
     if (!vec(r.centre, 5000) || !vec(r.view, 1.01)) return null;
-    out.set(key, { key, mesh: r.mesh, vertices: Uint32Array.from(r.vertices).sort(), centre: r.centre, view: r.view, space: Boolean(r.space) });
+    const size = parts.reduce((n, p) => n + p.vertices.length, 0);
+    out.set(key, { key, parts, mesh: parts[0].mesh, vertices: parts[0].vertices, size, centre: r.centre, view: r.view, space: Boolean(r.space) });
   }
   return out;
 }
 
-/** Do the landmark areas cover every point landmark of these items (so a round can use them)? */
+/**
+ * Do the landmark areas cover every item of the round (so it can use them)?
+ * Whole-bone items need an area too (team review 2026-11-28, B6): on a
+ * detailed bone they are painted like any other area - lighting them with
+ * selectIds() would turn the other areas off.
+ */
 export function regionsCover(items, regions) {
-  return Boolean(regions) && items.length > 0 && items.every((i) => i.whole || regions.has(i.key));
+  return Boolean(regions) && items.length > 0 && items.every((i) => regions.has(i.key));
 }
 
 /**
  * Which landmark areas a tapped triangle (three vertex indices of `mesh`)
- * lies in: an area counts when two of the three corners are in it. Smallest
- * area first, so a tubercle on an arch is named before the arch.
+ * lies in. With `bary` (the tap's barycentric weights in that triangle) an
+ * area counts when the weights of its corners add up to >= 0.5 - the same
+ * line the shader paints the area's edge on (team review 2026-11-28, B10),
+ * so a tap counts exactly where the area is drawn. Without it, when two of
+ * the three corners are in it. Smallest area first, so a tubercle on an
+ * arch is named before the arch.
  */
-export function regionsAtFace(regions, keys, mesh, face) {
+export function regionsAtFace(regions, keys, mesh, face, bary = null) {
+  const weights = Array.isArray(bary) && bary.length === 3 && bary.every(Number.isFinite) ? bary : null;
   if (!Array.isArray(face) || face.length !== 3) return [];
   const hits = [];
   for (const key of keys) {
     const r = regions.get(key);
-    if (!r || r.mesh !== mesh || r.space) continue;
+    if (!r || r.space) continue;
+    const part = (r.parts || [r]).find((p) => p.mesh === mesh);
+    if (!part) continue;
     let n = 0;
-    for (const v of face) if (binaryHas(r.vertices, v)) n += 1;
-    if (n >= 2) hits.push(r);
+    let w = 0;
+    face.forEach((v, i) => { if (binaryHas(part.vertices, v)) { n += 1; if (weights) w += weights[i]; } });
+    if (weights ? w >= 0.5 : n >= 2) hits.push(r);
   }
-  hits.sort((a, b) => a.vertices.length - b.vertices.length);
+  const size = (r) => r.size ?? r.vertices.length;
+  hits.sort((a, b) => size(a) - size(b));
   return hits.map((r) => r.key);
 }
 
@@ -678,8 +714,8 @@ const NAME_ALIASES = Object.freeze({
  * different cards (e.g. "Styloid process" on the radius vs the fibula).
  */
 const KEY_ALIASES = Object.freeze({
-  'atlasaxis:Superior articular process (atlas)': ['Superior articular facet of atlas', 'Superior articular surface of atlas', 'Superior articular facet of lateral mass of atlas'],
-  'atlasaxis:Inferior articular process (atlas)': ['Inferior articular facet of atlas', 'Inferior articular surface of atlas', 'Inferior articular facet of lateral mass of atlas'],
+  'atlasaxis:Superior articular process (atlas)': ['Superior articular facet of atlas', 'Superior articular surface of atlas', 'Superior articular surface', 'Superior articular facet of lateral mass of atlas'],
+  'atlasaxis:Inferior articular process (atlas)': ['Inferior articular facet of atlas', 'Inferior articular surface of atlas', 'Inferior articular surface', 'Inferior articular facet of lateral mass of atlas'],
   'scapula:Acromion process': ['Acromion'],
   'scapula:Glenoid fossa': ['Glenoid cavity'],
   'fibula:Styloid process': ['Apex of head', 'Apex of head of fibula', 'Apex of fibular head'],
@@ -687,6 +723,24 @@ const KEY_ALIASES = Object.freeze({
   'fibula:Interosseous crest': ['Interosseous border', 'Interosseous margin'],
   'tibia:Superior fibular articulation': ['Fibular articular facet', 'Fibular facet'],
   'tibia:Inferior fibular articulation': ['Fibular notch'],
+  // Team review 2026-12-17 (sme): common names missing from the list, and the upper limb's.
+  'tibia:Soleal line': ['Popliteal line'],
+  'femur:Intercondylar fossa': ['Intercondylar notch'],
+  // (a name whose fuller form names the bone, "Anatomical neck of humerus", was refused without it)
+  'humerus:Neck': ['Anatomical neck'],
+  'humerus:Shaft': ['Body'], 'femur:Shaft': ['Body'], 'tibia:Shaft': ['Body'], 'fibula:Shaft': ['Body'],
+  'radius:Dorsal tubercle': ["Lister's tubercle"],
+  'radius:Interosseous crest': ['Interosseous border', 'Interosseous margin'],
+  'ulna:Interosseous crest': ['Interosseous border', 'Interosseous margin'],
+  'hand:Hook of hamate': ['Hamulus', 'Hamulus of hamate'],
+  // Found by trying every landmark's Z-Anatomy (TA) name without the bone's name (2026-12-23):
+  'scapula:Spine of scapula': ['Spine'],
+  'hip:External surface of ilium': ['Gluteal surface'],
+  'hip:Sacroiliac articulation': ['Auricular surface'],
+  'sacrum:Sacroiliac articulation (sacrum)': ['Auricular surface'],
+  'femur:Fovea of the head': ['Fovea for ligament of head'],
+  'tibia:Facet for the talus (tibia)': ['Inferior articular surface'],
+  'foot:Peroneal groove of cuboid': ['Groove for tendon of fibularis longus'],
 });
 
 /** Extra accepted forms for a vertebra label, e.g. "T7 Vertebra" -> "7th thoracic". */

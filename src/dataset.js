@@ -10,9 +10,9 @@
  * Any failure throws and the app shows an error instead of partial anatomy.
  */
 
-import { PATHS } from './config.js?v=3f024fb6fb3e';
-import { fetchLocal, verifyIntegrity } from './security.js?v=3f024fb6fb3e';
-import { buildMuscleIndex, buildLandmarkIndex, prettyName } from './anatomy.js?v=3f024fb6fb3e';
+import { PATHS } from './config.js?v=127b24e4b2c7';
+import { fetchLocal, verifyIntegrity } from './security.js?v=127b24e4b2c7';
+import { buildMuscleIndex, buildLandmarkIndex, prettyName } from './anatomy.js?v=127b24e4b2c7';
 
 /** Every muscle record must carry these, per the CLAUDE.md data-structure rule. */
 const REQUIRED_MUSCLE_FIELDS = ['name', 'section', 'origin', 'insertion', 'action', 'nerve_innervation'];

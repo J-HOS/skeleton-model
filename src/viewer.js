@@ -6,12 +6,12 @@
  * this boundary is what lets every other module be tested in plain Node.
  */
 
-import * as THREE from '../vendor/three.module.js?v=3f024fb6fb3e';
-import { GLTFLoader } from '../vendor/GLTFLoader.js?v=3f024fb6fb3e';
-import { OrbitControls } from './controls.js?v=3f024fb6fb3e';
-import { BONE_SURFACE_COLORS, COLORS, LAYERS, LIMITS, MODEL_FIT_UNITS, MUSCLE_SECTION_COLORS, PATHS, PEEL, RENDER } from './config.js?v=3f024fb6fb3e';
-import { assertLooksLikeGLB, fetchLocal, verifyIntegrity } from './security.js?v=3f024fb6fb3e';
-import { attachmentWeight, axialParameter, axialTaper, boneSurfaceKey, classifyLayer, findMuscleRecord, hiddenByIsolation, isPeeled, recordAliases, resolvesToContent, scaleChannels, selectionGroup, varyLightness, viewOffsetFor, fitDistance } from './anatomy.js?v=3f024fb6fb3e';
+import * as THREE from '../vendor/three.module.js?v=127b24e4b2c7';
+import { GLTFLoader } from '../vendor/GLTFLoader.js?v=127b24e4b2c7';
+import { OrbitControls } from './controls.js?v=127b24e4b2c7';
+import { BONE_SURFACE_COLORS, COLORS, LAYERS, LIMITS, MODEL_FIT_UNITS, MUSCLE_SECTION_COLORS, PATHS, PEEL, RENDER } from './config.js?v=127b24e4b2c7';
+import { assertLooksLikeGLB, fetchLocal, verifyIntegrity } from './security.js?v=127b24e4b2c7';
+import { attachmentWeight, axialParameter, axialTaper, boneSurfaceKey, classifyLayer, findMuscleRecord, hiddenByIsolation, isPeeled, recordAliases, resolvesToContent, scaleChannels, selectionGroup, varyLightness, viewOffsetFor, fitDistance, areaFrameRadius } from './anatomy.js?v=127b24e4b2c7';
 
 const TAP_MOVE_TOLERANCE_PX = 8; // beyond this, the gesture was a drag, not a tap
 
@@ -370,7 +370,18 @@ export class Viewer {
     // landmark AREA under the finger can be looked up (landmark_regions.json
     // indexes that file's vertices).
     const face = hit.object.userData.detail && hit.face ? [hit.face.a, hit.face.b, hit.face.c] : null;
-    this._selectHandler(hit.object.userData.structureId, { point: [local.x, local.y, local.z], normal, face });
+    // Where in that triangle (barycentric weights of its three corners), so a
+    // tap counts exactly where the area is drawn - the painted edge is the
+    // 0.5 line of the same interpolated weight (team review 2026-11-28, B10).
+    let bary = null;
+    if (face) {
+      const pos = hit.object.geometry.getAttribute('position');
+      const inv = hit.object.matrixWorld.clone().invert();
+      const corner = (i) => new THREE.Vector3().fromBufferAttribute(pos, i);
+      const b = THREE.Triangle.getBarycoord(hit.point.clone().applyMatrix4(inv), corner(face[0]), corner(face[1]), corner(face[2]), new THREE.Vector3());
+      if (b && [b.x, b.y, b.z].every(Number.isFinite)) bary = [b.x, b.y, b.z];
+    }
+    this._selectHandler(hit.object.userData.structureId, { point: [local.x, local.y, local.z], normal, face, bary });
   };
 
   /**
@@ -458,7 +469,10 @@ export class Viewer {
       object.userData.structureId = id;
       // A detailed copy of a bone already in the scene (2026-11-19): hidden
       // until a landmark round turns it on in place of the main model's mesh.
-      if (detail) object.userData.detail = true;
+      if (detail) {
+        object.userData.detail = true;
+        this._installAreaShader(object, material);
+      }
       const layer = forceLayer || classifyLayer(id, this.muscleIndex);
       object.userData.layer = layer;
       // Kept because retune() has to recompute this mesh's colour later, and
@@ -645,9 +659,8 @@ export class Viewer {
     const strength = this.tuning.attachmentTint;
     const wanted = mesh.userData.layer === 'muscle' && strength > 0;
     const geometry = mesh.geometry;
-    // Detailed bones carry landmark-area colours instead (paintRegions); keep
-    // them through a retune.
-    if (mesh.userData.detail) return Boolean(geometry?.getAttribute?.('color'));
+    // Detailed bones draw landmark areas in their own shader (paintRegions), not with vertex colours.
+    if (mesh.userData.detail) return false;
     const position = geometry?.getAttribute?.('position');
 
     if (!wanted || !position || position.itemSize !== 3) {
@@ -800,12 +813,57 @@ export class Viewer {
   }
 
   /**
-   * Colour landmark areas on the detailed bones (2026-11-19, Jake: highlights
-   * on the bone instead of dots). `areas` is [{ id, vertices, hex }]; an empty
-   * list clears every area. Vertex colours multiply the material colour, so
-   * each painted vertex gets (wanted / bone colour) per channel, in linear
-   * space - values above 1 are fine in a float attribute - and every other
-   * vertex gets 1, which leaves the bone exactly its usual colour.
+   * Landmark areas on a detailed bone are drawn by the material's own shader
+   * (team review 2026-11-28, B10; before that, vertex colours, which blurred
+   * across every edge triangle and speckled thin areas). Each vertex carries
+   * a weight per kind (x = asked/target, y = tapped); the fragment shader
+   * fills where the interpolated weight is >= 0.5 - a solid fill with a hard
+   * edge - and draws a dark ring a few pixels wide just inside the asked
+   * area's edge, so it reads against the bone (>= 3:1) and against the
+   * orange tap colour. A whole bone (a carpal, a row of phalanges) has no
+   * edge to ring - every vertex is in - so it carries weight 2 and is ringed
+   * where its surface turns away from the camera (team review 2026-12-17,
+   * A11Y-5). On a rounded edge the distance to the outline is turn / (2 x its
+   * change per pixel), so 6 x fwidth is about 3 pixels on any size of bone.
+   */
+  _installAreaShader(mesh, material) {
+    if (!material) return;
+    const geometry = mesh.geometry;
+    const n = geometry.getAttribute('position').count;
+    geometry.setAttribute('areaW', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    const uniforms = {
+      uAreaTarget: { value: new THREE.Color(COLORS.selected) },
+      uAreaTap: { value: new THREE.Color(COLORS.areaTap) },
+      uAreaRing: { value: new THREE.Color(COLORS.areaRing) },
+    };
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec2 areaW;\nvarying vec2 vAreaW;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAreaW = areaW;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vAreaW;\nuniform vec3 uAreaTarget;\nuniform vec3 uAreaTap;\nuniform vec3 uAreaRing;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+  float areaFw = fwidth(vAreaW.x);
+  float areaFwTap = fwidth(vAreaW.y);
+  float areaTurn = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+  bool areaRim = areaTurn < min(6.0 * fwidth(areaTurn), 0.8);
+  if (vAreaW.y >= 0.5) diffuseColor.rgb = vAreaW.y < 0.5 + 2.5 * areaFwTap ? uAreaRing : uAreaTap;
+  if (vAreaW.x >= 0.5) diffuseColor.rgb = vAreaW.x < 0.5 + 2.5 * areaFw ? uAreaRing : uAreaTarget;
+  if (areaRim && (vAreaW.x > 1.5 || (vAreaW.y > 1.5 && vAreaW.x < 0.5))) diffuseColor.rgb = uAreaRing;`);
+    };
+    // fwidth() is taken before any branch: derivatives inside non-uniform
+    // control flow are undefined in GLSL (team review 2026-12-17, P-10).
+    material.extensions = { ...(material.extensions || {}), derivatives: true };
+    material.customProgramCacheKey = () => 'landmark-area-v5';
+    material.needsUpdate = true;
+  }
+
+  /**
+   * Light landmark areas on the detailed bones. `areas` is
+   * [{ id, vertices, all, kind: 'target' | 'tap' }]; an empty list clears them.
+   * Bones with nothing to paint and nothing painted are left alone, so a card
+   * of many bones does not re-send every one to the GPU at each question.
    */
   paintRegions(areas) {
     const byId = new Map();
@@ -813,41 +871,23 @@ export class Viewer {
       if (!byId.has(a.id)) byId.set(a.id, []);
       byId.get(a.id).push(a);
     }
-    const want = new THREE.Color();
-    const base = new THREE.Color();
     for (const mesh of this.selectable) {
       if (!mesh.userData.detail) continue;
-      const list = byId.get(mesh.userData.structureId) || [];
-      const geometry = mesh.geometry;
-      const n = geometry.getAttribute('position').count;
-      if (!list.length) {
-        if (geometry.getAttribute('color')) geometry.deleteAttribute('color');
-        mesh.userData.tinted = false;
-        continue;
-      }
-      let attribute = geometry.getAttribute('color');
-      if (!attribute || attribute.count !== n) {
-        attribute = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
-        geometry.setAttribute('color', attribute);
-      }
+      const attribute = mesh.geometry.getAttribute('areaW');
+      if (!attribute) continue;
+      const wanted = byId.get(mesh.userData.structureId) || [];
+      if (!wanted.length && !mesh.userData.areaPainted) continue;
+      mesh.userData.areaPainted = wanted.length > 0;
       const array = attribute.array;
-      array.fill(1);
-      base.setHex(mesh.userData.baseColor);
-      for (const a of list) {
-        want.setHex(a.hex);
-        const r = base.r > 0 ? want.r / base.r : 1;
-        const g = base.g > 0 ? want.g / base.g : 1;
-        const b = base.b > 0 ? want.b / base.b : 1;
-        for (const v of a.vertices) {
-          if (v < 0 || v >= n) continue;
-          array[v * 3] = r; array[v * 3 + 1] = g; array[v * 3 + 2] = b;
-        }
+      array.fill(0);
+      const n = attribute.count;
+      for (const a of wanted) {
+        const slot = a.kind === 'tap' ? 1 : 0;
+        const weight = a.all ? 2 : 1;
+        for (const v of a.vertices) if (v >= 0 && v < n) array[v * 2 + slot] = Math.max(array[v * 2 + slot], weight);
       }
       attribute.needsUpdate = true;
-      // _applyMaterialState() turns vertex colours on for "tinted" meshes.
-      mesh.userData.tinted = true;
     }
-    this._applyMaterialState();
   }
 
   /** Study rounds: only meshes of this layer answer a tap ('muscle'), or null for any. */
@@ -908,6 +948,7 @@ export class Viewer {
       dot.add(faint, solid);
       dot.position.set(m.point[0], m.point[1], m.point[2]);
       if (m.key) dot.userData.key = m.key;
+      if (m.kind === 'target') dot.userData.target = true;
       if (Array.isArray(m.normal) && m.normal.length === 3) dot.userData.normal = m.normal;
       dot.userData.px = m.kind === 'tap' ? 7 : m.kind === 'soft' ? 6 : 9; // radius in screen pixels, kept by _sizeMarkers()
       group.add(dot);
@@ -996,33 +1037,39 @@ export class Viewer {
   }
 
   /**
-   * Zoom to a landmark area on a detailed bone (2026-11-25, femur: on a long
-   * bone the whole-bone view left small areas as specks on a phone). Distance
-   * from the area's own size - about 3.5 times it, never closer than about
-   * 70 mm or a quarter of the bone in view (so a long bone keeps enough
-   * around the area to tell where it is), never further out than the
-   * whole-bone view. Long bones only.
+   * Zoom to a landmark area on a detailed bone for Name it. `parts` is
+   * [{ mesh, vertices }] (one part, or several for a whole bone or a row of
+   * bones). Since the team review of 2026-11-28 (B11) one rule for every bone
+   * (anatomy.js areaFrameRadius): the area and the nearer end of the bone in
+   * view, the area at least 24 CSS px across, never further out than the
+   * whole-bone view. Call after orbitAround(area centre). Returns
+   * { radius, cropped } or null.
    */
-  zoomToArea(id, vertices) {
-    const mesh = this.selectable.find((m) => m.userData.detail && m.userData.structureId === id);
-    if (!mesh || !this._modelRoot || !vertices?.length) return false;
-    mesh.updateMatrixWorld(true);
-    const pos = mesh.geometry.getAttribute('position');
-    const box = new THREE.Box3();
+  zoomToArea(parts) {
+    if (!this._modelRoot || !Array.isArray(parts) || !parts.length) return null;
+    const area = new THREE.Box3();
+    const bone = new THREE.Box3();
     const p = new THREE.Vector3();
-    for (const i of vertices) box.expandByPoint(p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
-    const size = box.getSize(new THREE.Vector3());
-    const ext = Math.max(size.x, size.y, size.z);
-    const mm = this._modelRoot.scale.x;
-    const bone = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
-    const boneExt = Math.max(bone.x, bone.y, bone.z);
-    // Only long bones (over 200 mm): the short ones (atlas/axis, clavicle, scapula) already read well
-    // in the whole-bone view, which Jake approved on his phone, and zooming the atlas in hid facets.
-    if (boneExt < 200 * mm) return false;
-    const want = Math.max(ext * 3.5, 70 * mm, boneExt * 0.28, this.controls.minRadius);
-    this.controls.radius = Math.min(want, this.controls.homeRadius);
+    for (const part of parts) {
+      const mesh = this.selectable.find((m) => m.userData.detail && m.userData.structureId === part.mesh);
+      if (!mesh) continue;
+      mesh.updateMatrixWorld(true);
+      const pos = mesh.geometry.getAttribute('position');
+      for (const i of part.vertices) area.expandByPoint(p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+      bone.union(new THREE.Box3().setFromObject(mesh));
+    }
+    if (area.isEmpty() || bone.isEmpty()) return null;
+    const t = this.controls.target;
+    const fit = areaFrameRadius({
+      area: { min: area.min.toArray(), max: area.max.toArray() },
+      bone: { min: bone.min.toArray(), max: bone.max.toArray() },
+      target: [t.x, t.y, t.z],
+      fovDeg: this.camera.fov, width: this._viewW(), height: this._viewH(), inset: this._insetTarget || {},
+      minRadius: this.controls.minRadius, homeRadius: this.controls.homeRadius,
+    });
+    this.controls.radius = fit.radius;
     this.controls.update();
-    return true;
+    return fit;
   }
 
   /** Orbit around a model-space point (a landmark) without changing the zoom. */
@@ -1030,6 +1077,40 @@ export class Viewer {
     if (!this._modelRoot) return;
     this.controls.target.copy(this._modelRoot.localToWorld(new THREE.Vector3(point[0], point[1], point[2])));
     this.controls.update();
+  }
+
+  /** The camera's orbit (target, angles, distance), to put back later with restoreView (PROD-1). */
+  saveView() {
+    const c = this.controls;
+    return { target: c.target.clone(), theta: c.theta, phi: c.phi, radius: c.radius };
+  }
+
+  restoreView(view) {
+    if (!view) return;
+    const c = this.controls;
+    c.target.copy(view.target);
+    c.theta = view.theta;
+    c.phi = view.phi;
+    c.radius = view.radius;
+    c.update();
+  }
+
+  /**
+   * Is the answer dot (a 'target' marker) on screen - inside the canvas and above
+   * whatever the card or study bar covers - on the side facing the camera, with
+   * no bone in front? (_dotInView alone passes a dot that faces the camera but
+   * is out of frame; found by the gate 2026-12-20.)
+   */
+  targetInView() {
+    const dot = this._markerGroup?.children.find((d) => d.userData.target);
+    if (!dot || !this._dotInView(dot)) return false;
+    this.camera.updateMatrixWorld(); // project() uses matrixWorldInverse, refreshed only by a render
+    const p = dot.getWorldPosition(new THREE.Vector3()).project(this.camera);
+    if (p.z > 1) return false;
+    const inset = this._insetTarget || {};
+    const x = (p.x + 1) / 2 * this._viewW();
+    const y = (1 - p.y) / 2 * this._viewH();
+    return x > 8 && x < this._viewW() - (inset.right || 0) - 8 && y > 8 && y < this._viewH() - (inset.bottom || 0) - 8;
   }
 
   /** Turn the camera to look at the target from a model-space direction (a landmark's surface normal). */

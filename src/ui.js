@@ -7,9 +7,9 @@
  * correctness of the anatomy or the security posture.
  */
 
-import { byId, clear, el, fieldRow, replace } from './dom.js?v=3f024fb6fb3e';
-import { ATTRIBUTION, CREDITS, DISCLAIMER, LAYERS, LIMITS, SUPPORT_EMAIL } from './config.js?v=3f024fb6fb3e';
-import { parseLandmarkCard, prettyName } from './anatomy.js?v=3f024fb6fb3e';
+import { byId, clear, el, fieldRow, replace } from './dom.js?v=127b24e4b2c7';
+import { ATTRIBUTION, CREDITS, DISCLAIMER, LAYERS, LIMITS, SUPPORT_EMAIL } from './config.js?v=127b24e4b2c7';
+import { parseLandmarkCard, prettyName } from './anatomy.js?v=127b24e4b2c7';
 
 /* ---------------------------------------------------------------- status -- */
 
@@ -131,8 +131,8 @@ function attributionNote() {
  * sources before anything changes. The app itself transmits nothing: the
  * user's own mail app opens with the message filled in.
  */
-export function reportErrorHref(title) {
-  const subject = `Error report: ${title}`;
+export function reportErrorHref(title, prefix = 'Error report') {
+  const subject = `${prefix}: ${title}`;
   const body = `Card: ${title}\n\nWhat looks wrong:\n\n\nYour source (book and page, or a link):\n`;
   return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
@@ -378,7 +378,7 @@ export function renderStudyPicker({ kinds, modes, groups, counts, best, kind, mo
   const NOTES = {
     'muscles:find': 'Pick a region, then click (or tap) the muscle each question names. Scapula movers are under Thorax. Eight deep throat and jaw muscles are not asked yet, because they cannot be seen from outside.',
     'bones:find': 'Wrist bones are under Hand; ankle bones are under Foot.',
-    'landmarks:find': 'The landmarks on each bone card, placed on the model. Most cards show dots: tap a dot, or tap the bone and the nearest landmark counts. Atlas and axis, clavicle, scapula, femur, patella, tibia and fibula use detailed bones with no dots: tap inside the landmark itself (a tap on bare bone gets one try again). For a whole bone, tap anywhere on it. Drag to turn the bone, pinch to zoom. Either side counts.',
+    'landmarks:find': 'The landmarks on each bone card, placed on the model. Most cards show dots: tap a dot, or tap the bone and the nearest landmark counts. Atlas and axis, clavicle, scapula, femur, patella, tibia and fibula use detailed bones with no dots: tap inside the landmark itself (a tap on bare bone gets one try again). For a whole bone, tap anywhere on it. Drag to turn the bone; pinch or scroll to zoom. Either side counts.',
     'muscles:name': 'A muscle lights up; type its name. Exact spelling scores 1, one or two letters off scores ½. Capitals, spaces and word order do not matter.',
     'bones:name': 'A bone lights up; type its name. Exact spelling scores 1, one or two letters off scores ½. "Rib 7" and "7th rib" both count.',
     'landmarks:name': 'A dot marks a landmark (on a detailed bone the landmark itself lights up), or a whole bone lights up; type its name. Exact spelling scores 1, one or two letters off scores ½. Foramina are asked in Name it only.',
@@ -426,6 +426,8 @@ export function renderStudyPicker({ kinds, modes, groups, counts, best, kind, mo
   };
   draw();
   panel.hidden = false;
+  // Focus moves into the dialog (team review 2026-12-17, A11Y-2) - it was left on the menu button behind it.
+  panel.querySelector('.study-close')?.focus({ preventScroll: true });
 }
 
 export function closeStudyPicker() {
@@ -441,8 +443,10 @@ export function closeStudyPicker() {
  *   title - e.g. "Muscles · Upper arm"; progress - "3 / 12"
  *   prompt - the question line; feedback - { text, good } or null
  *   actions - [{ label, onClick, primary }]
+ *   report - { title, prefix } to add a "Report an error" link (landmark
+ *            answers, team review 2026-11-28 B13), or null
  */
-export function renderStudyBar({ title, progress, prompt, feedback, actions, answer, focusPrimary = false }) {
+export function renderStudyBar({ title, progress, prompt, feedback, actions, answer, focusPrimary = false, report = null }) {
   const bar = byId('studyBar');
   // Name it (2026-11-04): a typed answer. A form so Enter submits on every
   // keyboard; spellcheck and autocorrect are off, or the phone would fix the
@@ -485,6 +489,9 @@ export function renderStudyBar({ title, progress, prompt, feedback, actions, ans
       attrs: { type: 'button' },
       on: { click: a.onClick },
     }))),
+    report ? el('p', { className: 'report-error study-report' }, [
+      el('a', { text: 'Report an error', attrs: { href: reportErrorHref(report.title, report.prefix), 'aria-label': `Report an error on ${report.title}` } }),
+    ]) : null,
   ]);
   bar.hidden = false;
   if (form) {

@@ -97,6 +97,10 @@ export const COLORS = Object.freeze({
   bone: 0xece0c5,
   muscle: 0xc0392b,
   selected: 0x22d3ee,
+  // Landmark areas on a detailed bone (team review 2026-11-28, B10): the
+  // tapped area, and the dark ring just inside the asked area's edge.
+  areaTap: 0xf97316,
+  areaRing: 0x0b1f33,
 
   /**
    * Tendon / attachment. Pale and desaturated, as real tendon and aponeurosis
@@ -456,7 +460,7 @@ export const CREDITS = Object.freeze([
   {
     title: 'Changes made for this app',
     text: 'All meshes were rescaled and repositioned into one coordinate frame, ' +
-      'decimated, renamed, re-materialled, and converted to glTF; muscles were ' +
+      'decimated, renamed, re-materialed, and converted to glTF; muscles were ' +
       'mirrored to make left and right sides. The combined 3D model is ' +
       'licensed CC BY-SA 4.0. You may reuse the model under those same terms.',
   },
