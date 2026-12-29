@@ -36,7 +36,7 @@
  * Search and on the cards.
  */
 
-import { classifyBone, findMuscleRecord, prettyName } from './anatomy.js?v=127b24e4b2c7';
+import { classifyBone, findMuscleRecord, prettyName } from './anatomy.js?v=d6ad4c024faf';
 
 export const STUDY_KINDS = Object.freeze([
   { id: 'muscles', label: 'Muscles' },
@@ -714,8 +714,11 @@ const NAME_ALIASES = Object.freeze({
  * different cards (e.g. "Styloid process" on the radius vs the fibula).
  */
 const KEY_ALIASES = Object.freeze({
-  'atlasaxis:Superior articular process (atlas)': ['Superior articular facet of atlas', 'Superior articular surface of atlas', 'Superior articular surface', 'Superior articular facet of lateral mass of atlas'],
-  'atlasaxis:Inferior articular process (atlas)': ['Inferior articular facet of atlas', 'Inferior articular surface of atlas', 'Inferior articular surface', 'Inferior articular facet of lateral mass of atlas'],
+  'atlasaxis:Superior articular process (atlas)': ['Superior articular facet of atlas', 'Superior articular surface of atlas', 'Superior articular surface', 'Superior articular facet', 'Superior articular facet of lateral mass of atlas'],
+  'atlasaxis:Inferior articular process (atlas)': ['Inferior articular facet of atlas', 'Inferior articular surface of atlas', 'Inferior articular surface', 'Inferior articular facet', 'Inferior articular facet of lateral mass of atlas'],
+  // The axis has the same pairs: the bare names fit both bones, so they ask which one (team review 2026-12-28).
+  'atlasaxis:Superior articular process (axis)': ['Superior articular facet of axis', 'Superior articular surface of axis', 'Superior articular surface', 'Superior articular facet'],
+  'atlasaxis:Inferior articular process (axis)': ['Inferior articular facet of axis', 'Inferior articular surface of axis', 'Inferior articular surface', 'Inferior articular facet'],
   'scapula:Acromion process': ['Acromion'],
   'scapula:Glenoid fossa': ['Glenoid cavity'],
   'fibula:Styloid process': ['Apex of head', 'Apex of head of fibula', 'Apex of fibular head'],
@@ -839,6 +842,9 @@ function dropCardWords(tokens, item) {
   if (!words) return tokens;
   const card = new Set(nameTokens(words));
   const own = new Set(nameTokens(`${item.label} ${item.alt || ''}`));
+  // Two bones on one card: where the label says which - "... process (atlas)" - the bone in the answer
+  // counts (its words come here without the final s), and "of axis" is the other bone's (team review 2026-12-28: it was dropped, for full marks).
+  if (/\((atlas|axis)\)/.test(item.label)) return tokens.map((w) => ({ c1: 'atla', c2: 'axi' }[w] || w));
   const kept = tokens.filter((w) => !card.has(w) || own.has(w));
   return kept.length ? kept : tokens;
 }

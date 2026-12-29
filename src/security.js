@@ -13,7 +13,7 @@
  * mitigation you need when you interpolate; not interpolating is stronger.
  */
 
-import { LIMITS } from './config.js?v=127b24e4b2c7';
+import { LIMITS } from './config.js?v=d6ad4c024faf';
 
 /**
  * SHA-256 of an ArrayBuffer, lowercase hex.

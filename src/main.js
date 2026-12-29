@@ -9,16 +9,16 @@
  * the loader.
  */
 
-import { COLORS, DETAIL_CARDS, LAYERS, PATHS } from './config.js?v=127b24e4b2c7';
-import { loadDataset, buildSearchIndex } from './dataset.js?v=127b24e4b2c7';
-import { classifyBone, deepestLayer, findMuscleRecord, nextPeelDepth, parseLayerMap, prettyName } from './anatomy.js?v=127b24e4b2c7';
-import { STUDY_KINDS, STUDY_MODES, answerLandmarkTap, answerName, answerTap, studyMuscleLabel, boneBaseName, buildStudyCatalog, currentItem, formatPoints, giveUp, itemForId, answerLandmarkPick, answerLandmarkRegion, itemsForMode, newRound, nextQuestion, parseLandmarkRegions, parseLandmarks, prepareNaming, regionsAtFace, regionsCover, studyGroups } from './study.js?v=127b24e4b2c7';
-import { fetchLocal, sanitizeQuery } from './security.js?v=127b24e4b2c7';
-import { getRecents, pushRecent, hasAcknowledgedDisclaimer, acknowledgeDisclaimer, clearAll, getBilateral, setBilateral, getStudyBest, recordStudyScore, studyKey } from './storage.js?v=127b24e4b2c7';
-import { Viewer } from './viewer.js?v=127b24e4b2c7';
-import { mountDevPanel } from './devpanel.js?v=127b24e4b2c7';
-import { byId } from './dom.js?v=127b24e4b2c7';
-import * as ui from './ui.js?v=127b24e4b2c7';
+import { COLORS, DETAIL_CARDS, LAYERS, PATHS } from './config.js?v=d6ad4c024faf';
+import { loadDataset, buildSearchIndex } from './dataset.js?v=d6ad4c024faf';
+import { classifyBone, deepestLayer, findMuscleRecord, nextPeelDepth, parseLayerMap, prettyName } from './anatomy.js?v=d6ad4c024faf';
+import { STUDY_KINDS, STUDY_MODES, answerLandmarkTap, answerName, answerTap, studyMuscleLabel, boneBaseName, buildStudyCatalog, currentItem, formatPoints, giveUp, itemForId, answerLandmarkPick, answerLandmarkRegion, itemsForMode, newRound, nextQuestion, parseLandmarkRegions, parseLandmarks, prepareNaming, regionsAtFace, regionsCover, studyGroups } from './study.js?v=d6ad4c024faf';
+import { fetchLocal, sanitizeQuery } from './security.js?v=d6ad4c024faf';
+import { getRecents, pushRecent, hasAcknowledgedDisclaimer, acknowledgeDisclaimer, clearAll, getBilateral, setBilateral, getStudyBest, recordStudyScore, studyKey } from './storage.js?v=d6ad4c024faf';
+import { Viewer } from './viewer.js?v=d6ad4c024faf';
+import { mountDevPanel } from './devpanel.js?v=d6ad4c024faf';
+import { byId } from './dom.js?v=d6ad4c024faf';
+import * as ui from './ui.js?v=d6ad4c024faf';
 
 const state = {
   data: null,
@@ -741,7 +741,8 @@ function drawStudy(feedback = null, typed = '') {
   // Landmark Find it answers two ways - a dot, or a whole bone - so say which
   // (team review 2026-11-12, A7): on the first question, and on every whole bone.
   let how = '';
-  if (!naming && study.kind === 'landmarks') {
+  // Not once it is answered: the bar is taller then (Report an error), and the tip is no use any more.
+  if (!naming && !round.answered && study.kind === 'landmarks') {
     if (item.whole) how = ' (tap the bone)';
     else if (round.index === 0) how = study.detail ? ` (tap it on the bone - drag to turn, ${coarsePointer() ? 'pinch' : 'scroll'} to zoom)` : ' (tap its dot)';
   }
@@ -760,6 +761,27 @@ function drawStudy(feedback = null, typed = '') {
     report: study.kind === 'landmarks' && round.answered
       ? { title: `${groupLabel(study.kind, study.region)} / ${item.label}`, prefix: 'Landmark area' } : null,
   });
+}
+
+/** "the Neck", but "Gerdy's tubercle" - a name that starts with a person's takes no "the". */
+const theName = (label, start = false) => (/^\S+[\u0027\u2019]s\b/.test(label) ? label : `${start ? 'The' : 'the'} ${label}`);
+
+/** Px at the bottom of the screen the study bar covers right now (it grows once a question is answered). */
+function barCover() {
+  const bar = byId('studyBar');
+  return bar.hidden ? 0 : Math.max(0, window.innerHeight - bar.getBoundingClientRect().top);
+}
+
+/**
+ * Show a wrong answer's feedback, then turn to the answer (team review
+ * 2026-12-28). The bar is drawn FIRST: the answered bar is taller, and a blue
+ * dot that was clear of the old one could end up under it. After the turn the
+ * user's own tap may be out of sight; the text then says the view turned
+ * instead of pointing at an orange mark nobody can see.
+ */
+function showWrong(seenText, turnedText, tap, turn) {
+  drawStudy({ text: seenText, good: false });
+  if (turn() && !state.viewer.tapInView(tap, barCover())) ui.setStudyFeedback(turnedText);
 }
 
 /** Plain name for whatever was tapped, for "that was the ..." feedback. */
@@ -800,10 +822,12 @@ function landmarkPick(key) {
   const markers = [...softMarkers(result.item), { point: shownPoint(result.item), kind: 'target' }];
   if (!result.correct) markers.push({ point: shownPoint(result.nearest), kind: 'tap' });
   state.viewer.setMarkers(markers);
-  if (!result.correct) turnToAnswer(result.item);
-  drawStudy(result.correct
-    ? { text: `Correct - ${result.item.label}.`, good: true }
-    : { text: `Not quite - that dot (orange) is the ${result.nearest.label}. The ${result.item.label} is the blue dot.`, good: false });
+  if (result.correct) { drawStudy({ text: `Correct - ${result.item.label}.`, good: true }); return; }
+  showWrong(
+    `Not quite - that dot (orange) is ${theName(result.nearest.label)}. ${theName(result.item.label, true)} is the blue dot.`,
+    `Not quite - that dot is ${theName(result.nearest.label)}. The view turned to show ${theName(result.item.label)} (blue dot).`,
+    { point: shownPoint(result.nearest) }, () => turnToAnswer(result.item),
+  );
 }
 
 function landmarkTap(id, point, normal, face = null, bary = null) {
@@ -818,25 +842,21 @@ function landmarkTap(id, point, normal, face = null, bary = null) {
   if (result.item.whole) {
     state.viewer.selectIds(result.item.ids);
     state.viewer.setMarkers([...softMarkers(), ...(result.correct ? [] : [{ point, kind: 'tap' }])]);
-    if (!result.correct) turnToAnswer(result.item);
     drawStudy(result.correct
       ? { text: `Correct - ${result.item.label}.`, good: true }
-      : { text: `Not quite - that was ${result.nearest ? `the ${result.nearest.label}` : nameForId(id)}. The ${result.item.label} ${result.item.ids.length > 2 ? 'are' : 'is'} now lit.`, good: false });
+      : { text: `Not quite - that was ${result.nearest ? theName(result.nearest.label) : nameForId(id)}. ${theName(result.item.label, true)} ${result.item.ids.length > 2 ? 'are' : 'is'} now lit.`, good: false });
+    if (!result.correct) turnToAnswer(result.item);
     return;
   }
   const target = result.item.points[id] || shownPoint(result.item);
   state.viewer.setMarkers([...softMarkers(result.item), { point: target, kind: 'target' }, ...(result.correct ? [] : [{ point, kind: 'tap' }])]);
-  // The camera turns to the answer (PROD-1); say so when it was on the other side.
-  const tn = result.item.normals?.[id];
-  const behind = !result.correct && tn && normal && tn[0] * normal[0] + tn[1] * normal[1] + tn[2] * normal[2] < 0;
-  const turn = behind ? ' It was on the other side of the bone - turned to show it.' : '';
-  if (!result.correct) turnToAnswer(result.item, target, tn);
-  drawStudy(result.correct
-    ? { text: `Correct - ${result.item.label}.`, good: true }
-    : { text: (result.nearest
-        ? `Not quite - your tap (orange) is nearest the ${result.nearest.label}. The ${result.item.label} is the blue dot.`
-        : `Not quite - your tap (orange) is not near a landmark on this card. The ${result.item.label} is the blue dot.`) + turn,
-      good: false });
+  if (result.correct) { drawStudy({ text: `Correct - ${result.item.label}.`, good: true }); return; }
+  const where = result.nearest ? `is nearest ${theName(result.nearest.label)}` : 'is not near a landmark on this card';
+  showWrong(
+    `Not quite - your tap (orange) ${where}. ${theName(result.item.label, true)} is the blue dot.`,
+    `Not quite - your tap ${where}. The view turned to show ${theName(result.item.label)} (blue dot).`,
+    { point }, () => turnToAnswer(result.item, target, result.item.normals?.[id]),
+  );
 }
 
 /** Find it on a detailed bone: the tap counts for the landmark area under it (2026-11-19). */
@@ -856,14 +876,16 @@ function landmarkAreaTap(id, point, face, bary = null) {
   const wrongArea = !result.correct && result.nearest;
   paintAreas([...(wrongArea ? [[result.nearest, 'tap']] : []), [result.item, 'target']]);
   state.viewer.setMarkers(!result.correct && !result.nearest ? [{ point, kind: 'tap' }] : []);
-  if (!result.correct) turnToAnswer(result.item);
-  drawStudy(result.correct
-    ? { text: `Correct - ${result.item.label}.`, good: true }
-    : { text: (wrongArea
-        ? `Not quite - you tapped the ${result.nearest.label} (orange). The ${result.item.label} is now lit.`
-        : `Not quite - that spot (orange) is not one of this card's landmarks. The ${result.item.label} is now lit.`)
-,
-      good: false });
+  if (result.correct) { drawStudy({ text: `Correct - ${result.item.label}.`, good: true }); return; }
+  const lit = `The view turned to show ${theName(result.item.label)}, now lit.`;
+  if (wrongArea) {
+    showWrong(`Not quite - you tapped ${theName(result.nearest.label)} (orange). ${theName(result.item.label, true)} is now lit.`,
+      `Not quite - you tapped ${theName(result.nearest.label)}. ${lit}`,
+      { parts: state.regions.get(result.nearest.key)?.parts }, () => turnToAnswer(result.item));
+  } else {
+    showWrong(`Not quite - that spot (orange) is not one of this card's landmarks. ${theName(result.item.label, true)} is now lit.`,
+      `Not quite - that spot is not one of this card's landmarks. ${lit}`, { point }, () => turnToAnswer(result.item));
+  }
 }
 
 /**
@@ -871,13 +893,14 @@ function landmarkAreaTap(id, point, face, bary = null) {
  * the same framing Name it uses, so an answer on the far side of the bone is in
  * view (PROD-1, team review 2026-12-17 - seen live on the femur's quadrate
  * tubercle). The next question starts back at the view the user was on.
+ * Call it after drawStudy, so the bar has its answered height. True if it turned.
  */
 function turnToAnswer(item, point = null, normal = null) {
   const study = state.study;
   const viewer = state.viewer;
   const area = study.detail && state.regions.get(item.key);
   // A blue dot already in view stays put: no need to move the bone under the user.
-  if (!area && !item.whole && viewer.targetInView()) return;
+  if (!area && !item.whole && viewer.targetInView(barCover())) return false;
   // Remember the view the user was on, to go back to it for the next question.
   if (!study.round.turned) study.round.turnedFrom = viewer.saveView();
   if (area) {
@@ -888,12 +911,13 @@ function turnToAnswer(item, point = null, normal = null) {
     viewer.frameIds(oneSide(item.ids));
   } else {
     const at = point || shownPoint(item);
-    if (!at) return;
+    if (!at) return false;
     viewer.orbitAround(at);
     const n = normal || item.normals?.[shownId(item)];
     if (n) viewer.lookFromModel(n);
   }
   study.round.turned = true;
+  return true;
 }
 
 function studySubmitName(raw) {
@@ -924,20 +948,20 @@ function studyGiveUp() {
   if (study.mode === 'name') { drawStudy({ text: `This is the ${result.item.label}.`, good: false }); return; }
   if (study.kind === 'landmarks' && study.detail && state.regions.get(result.item.key)) {
     paintAreas([[result.item, 'target']]);
+    drawStudy({ text: `${theName(result.item.label, true)} is now lit.`, good: false });
     turnToAnswer(result.item);
-    drawStudy({ text: `The ${result.item.label} is now lit.`, good: false });
     return;
   }
   if (study.kind === 'landmarks' && result.item.whole) {
     state.viewer.selectIds(result.item.ids);
+    drawStudy({ text: `${theName(result.item.label, true)} ${result.item.ids.length > 2 ? 'are' : 'is'} now lit.`, good: false });
     turnToAnswer(result.item);
-    drawStudy({ text: `The ${result.item.label} ${result.item.ids.length > 2 ? 'are' : 'is'} now lit.`, good: false });
     return;
   }
   if (study.kind === 'landmarks') {
     state.viewer.setMarkers([...softMarkers(result.item), { point: shownPoint(result.item), kind: 'target' }]);
+    drawStudy({ text: `${theName(result.item.label, true)} is the blue dot.`, good: false });
     turnToAnswer(result.item);
-    drawStudy({ text: `The ${result.item.label} is the blue dot.`, good: false });
     return;
   }
   state.viewer.selectIds(result.item.ids);
@@ -952,8 +976,9 @@ function studyNext() {
   const from = study.round.turned ? study.round.turnedFrom : null;
   study.round.turned = false;
   study.round.turnedFrom = null;
+  // Before the score too, or Again would start at the last answer's angle (team review 2026-12-28).
+  if (from) state.viewer.restoreView(from);
   if (nextQuestion(study.round)) {
-    if (from) state.viewer.restoreView(from);
     drawStudy();
     if (study.mode === 'name') showNameQuestion();
     else state.viewer.setMarkers(softMarkers());

@@ -6,12 +6,12 @@
  * this boundary is what lets every other module be tested in plain Node.
  */
 
-import * as THREE from '../vendor/three.module.js?v=127b24e4b2c7';
-import { GLTFLoader } from '../vendor/GLTFLoader.js?v=127b24e4b2c7';
-import { OrbitControls } from './controls.js?v=127b24e4b2c7';
-import { BONE_SURFACE_COLORS, COLORS, LAYERS, LIMITS, MODEL_FIT_UNITS, MUSCLE_SECTION_COLORS, PATHS, PEEL, RENDER } from './config.js?v=127b24e4b2c7';
-import { assertLooksLikeGLB, fetchLocal, verifyIntegrity } from './security.js?v=127b24e4b2c7';
-import { attachmentWeight, axialParameter, axialTaper, boneSurfaceKey, classifyLayer, findMuscleRecord, hiddenByIsolation, isPeeled, recordAliases, resolvesToContent, scaleChannels, selectionGroup, varyLightness, viewOffsetFor, fitDistance, areaFrameRadius } from './anatomy.js?v=127b24e4b2c7';
+import * as THREE from '../vendor/three.module.js?v=d6ad4c024faf';
+import { GLTFLoader } from '../vendor/GLTFLoader.js?v=d6ad4c024faf';
+import { OrbitControls } from './controls.js?v=d6ad4c024faf';
+import { BONE_SURFACE_COLORS, COLORS, LAYERS, LIMITS, MODEL_FIT_UNITS, MUSCLE_SECTION_COLORS, PATHS, PEEL, RENDER } from './config.js?v=d6ad4c024faf';
+import { assertLooksLikeGLB, fetchLocal, verifyIntegrity } from './security.js?v=d6ad4c024faf';
+import { attachmentWeight, axialParameter, axialTaper, boneSurfaceKey, classifyLayer, findMuscleRecord, hiddenByIsolation, isPeeled, recordAliases, resolvesToContent, scaleChannels, selectionGroup, varyLightness, viewOffsetFor, fitDistance, areaFrameRadius } from './anatomy.js?v=d6ad4c024faf';
 
 const TAP_MOVE_TOLERANCE_PX = 8; // beyond this, the gesture was a drag, not a tap
 
@@ -945,7 +945,9 @@ export class Viewer {
       faint.renderOrder = 10;
       const solid = new THREE.Mesh(this._markerGeometry, mats.solid);
       solid.renderOrder = 11;
-      dot.add(faint, solid);
+      // The user's own tap is not drawn through bone: behind the lit answer it
+      // looked as if the tap had been right (team review 2026-12-28).
+      if (m.kind === 'tap') dot.add(solid); else dot.add(faint, solid);
       dot.position.set(m.point[0], m.point[1], m.point[2]);
       if (m.key) dot.userData.key = m.key;
       if (m.kind === 'target') dot.userData.target = true;
@@ -1101,16 +1103,55 @@ export class Viewer {
    * no bone in front? (_dotInView alone passes a dot that faces the camera but
    * is out of frame; found by the gate 2026-12-20.)
    */
-  targetInView() {
+  targetInView(coverPx = 0) {
     const dot = this._markerGroup?.children.find((d) => d.userData.target);
-    if (!dot || !this._dotInView(dot)) return false;
+    return !!dot && this._dotInView(dot) && this._onScreen(dot.getWorldPosition(new THREE.Vector3()), coverPx);
+  }
+
+  /** A world point inside the canvas, above the bar: `coverPx` is what covers the bottom now, if more than the inset. */
+  _onScreen(world, coverPx = 0) {
     this.camera.updateMatrixWorld(); // project() uses matrixWorldInverse, refreshed only by a render
-    const p = dot.getWorldPosition(new THREE.Vector3()).project(this.camera);
+    const p = world.clone().project(this.camera);
     if (p.z > 1) return false;
     const inset = this._insetTarget || {};
     const x = (p.x + 1) / 2 * this._viewW();
     const y = (1 - p.y) / 2 * this._viewH();
-    return x > 8 && x < this._viewW() - (inset.right || 0) - 8 && y > 8 && y < this._viewH() - (inset.bottom || 0) - 8;
+    return x > 8 && x < this._viewW() - (inset.right || 0) - 8 && y > 8 && y < this._viewH() - Math.max(inset.bottom || 0, coverPx) - 8;
+  }
+
+  /**
+   * Can the user still see what they tapped, after the camera turned to the
+   * answer? `tap` is { point } (a dot) or { parts } (a painted area: at least a
+   * fifth of it must show, from an even sample of its vertices).
+   */
+  tapInView(tap, coverPx = 0) {
+    if (!this._modelRoot || !tap) return false;
+    this.scene.updateMatrixWorld(true);
+    const p = new THREE.Vector3();
+    const seen = (world, normal) => {
+      if (normal && normal.dot(p.copy(this.camera.position).sub(world)) <= 0) return false;
+      const probe = new THREE.Object3D();
+      probe.position.copy(world);
+      return this._onScreen(world, coverPx) && this._dotInView(probe);
+    };
+    if (Array.isArray(tap.point)) return seen(this._modelRoot.localToWorld(new THREE.Vector3(...tap.point)));
+    let shown = 0;
+    let tried = 0;
+    for (const part of tap.parts || []) {
+      const mesh = this.selectable.find((m) => m.userData.detail && m.userData.structureId === part.mesh);
+      if (!mesh) continue;
+      const pos = mesh.geometry.getAttribute('position');
+      const nor = mesh.geometry.getAttribute('normal');
+      const step = Math.max(1, Math.floor(part.vertices.length / 30));
+      for (let k = 0; k < part.vertices.length; k += step) {
+        const i = part.vertices[k];
+        const world = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        const n = nor ? new THREE.Vector3().fromBufferAttribute(nor, i).transformDirection(mesh.matrixWorld) : null;
+        tried++;
+        if (seen(world, n)) shown++;
+      }
+    }
+    return tried > 0 && shown / tried >= 0.2;
   }
 
   /** Turn the camera to look at the target from a model-space direction (a landmark's surface normal). */

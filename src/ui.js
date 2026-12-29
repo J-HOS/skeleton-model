@@ -7,9 +7,9 @@
  * correctness of the anatomy or the security posture.
  */
 
-import { byId, clear, el, fieldRow, replace } from './dom.js?v=127b24e4b2c7';
-import { ATTRIBUTION, CREDITS, DISCLAIMER, LAYERS, LIMITS, SUPPORT_EMAIL } from './config.js?v=127b24e4b2c7';
-import { parseLandmarkCard, prettyName } from './anatomy.js?v=127b24e4b2c7';
+import { byId, clear, el, fieldRow, replace } from './dom.js?v=d6ad4c024faf';
+import { ATTRIBUTION, CREDITS, DISCLAIMER, LAYERS, LIMITS, SUPPORT_EMAIL } from './config.js?v=d6ad4c024faf';
+import { parseLandmarkCard, prettyName } from './anatomy.js?v=d6ad4c024faf';
 
 /* ---------------------------------------------------------------- status -- */
 
@@ -498,6 +498,12 @@ export function renderStudyBar({ title, progress, prompt, feedback, actions, ans
     const touch = window.matchMedia?.('(pointer: coarse)').matches;
     if (answer.focus !== false && (hadFocus || !touch)) form.querySelector('input').focus({ preventScroll: true });
   } else if (focusPrimary) bar.querySelector('.study-bar-actions .btn:not(.subtle)')?.focus({ preventScroll: true });
+}
+
+/** Reword the feedback already on the bar (same element, so it is read out once). */
+export function setStudyFeedback(text) {
+  const p = byId('studyBar').querySelector('.study-bar-feedback');
+  if (p) p.textContent = text;
 }
 
 export function hideStudyBar() {

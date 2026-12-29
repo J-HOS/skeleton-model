@@ -24,9 +24,9 @@
  * position in styles.css.
  */
 
-import { el, replace } from './dom.js?v=127b24e4b2c7';
-import { BONE_SURFACE_COLORS, RENDER } from './config.js?v=127b24e4b2c7';
-import { scaleChannels } from './anatomy.js?v=127b24e4b2c7';
+import { el, replace } from './dom.js?v=d6ad4c024faf';
+import { BONE_SURFACE_COLORS, RENDER } from './config.js?v=d6ad4c024faf';
+import { scaleChannels } from './anatomy.js?v=d6ad4c024faf';
 
 /**
  * A visible, dated build stamp. The one technique that reliably settled "is the
